@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Comercial - Multiplica MTI</title>
+    <!-- Tailwind CSS para el diseño -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- PapaParse para procesamiento eficiente de CSV -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <!-- Chart.js para visualizaciones espectaculares -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Lucide Icons para iconos limpios -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#f0f9ff',
+                            100: '#e0f2fe',
+                            500: '#0284c7',
+                            600: '#0369a1',
+                            700: '#075985',
+                            900: '#0c4a6e',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Animaciones para transiciones fluidas */
+        .fade-in { animation: fadeIn 0.5s ease-out forwards; }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col font-sans">
+
+    <!-- Header Principal -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-sm">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="bg-brand-600 text-white p-2 rounded-lg">
+                    <i data-lucide="trending-up" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold text-slate-900 leading-tight">Multiplica MTI</h1>
+                    <p class="text-xs text-slate-500">Dashboard de KPI's de Contactos</p>
+                </div>
+            </div>
+            <div class="flex items-center space-x-3">
+                <!-- Indicador de origen de datos -->
+                <span id="dataSourceBadge" class="hidden px-2.5 py-1 text-xs font-semibold rounded-full bg-amber-100 text-amber-800 flex items-center gap-1">
+                    <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                    Carga Manual
+                </span>
+                <span id="autoSourceBadge" class="hidden px-2.5 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-800 flex items-center gap-1">
+                    <span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
+                    CSV Automático
+                </span>
+                <button onclick="triggerReset()" class="text-slate-500 hover:text-red-600 p-2 rounded-lg hover:bg-slate-100 transition-colors" title="Reiniciar y recargar">
+                    <i data-lucide="rotate-ccw" class="w-5 h-5"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Contenedor de Pantalla en Blanco / Error Inicial (Vista por defecto antes de cargar datos) -->
+    <div id="loaderView" class="flex-1 flex flex-col items-center justify-center p-6 max-w-lg mx-auto text-center">
+        <div id="statusIcon" class="bg-blue-50 text-blue-600 p-4 rounded-full mb-6 animate-bounce">
+            <i data-lucide="file-spreadsheet" class="w-12 h-12"></i>
+        </div>
+        <h2 id="statusTitle" class="text-2xl font-bold text-slate-900 mb-2">Conectando con la base de datos...</h2>
+        <p id="statusDesc" class="text-slate-600 mb-6">Estamos intentando cargar de forma automática tu archivo CSV de contactos.</p>
+        
+        <!-- Spinner de carga -->
+        <div id="statusSpinner" class="flex items-center justify-center space-x-2 text-slate-500 mb-6">
+            <div class="w-4 h-4 rounded-full bg-brand-600 animate-ping"></div>
+            <span>Buscando el archivo local en el servidor...</span>
+        </div>
+
+        <!-- Panel de carga de contingencia por si falla el fetch automático -->
+        <div id="fallbackUploader" class="hidden w-full bg-white border-2 border-dashed border-slate-300 rounded-xl p-8 hover:border-brand-500 transition-colors cursor-pointer" onclick="document.getElementById('csvFileInput').click()">
+            <input type="file" id="csvFileInput" class="hidden" accept=".csv" onchange="handleManualFile(this.files)">
+            <i data-lucide="upload-cloud" class="w-10 h-10 text-slate-400 mx-auto mb-3"></i>
+            <p class="font-medium text-slate-900 mb-1">¿No carga automáticamente?</p>
+            <p class="text-xs text-slate-500 mb-4">Haz clic aquí para seleccionar tu archivo CSV o arrástralo aquí.</p>
+            <span class="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-medium bg-brand-50 text-brand-700 border border-brand-200">
+                Seleccionar CSV local
+            </span>
+        </div>
+    </div>
+
+    <!-- Contenedor Principal del Dashboard (Se activa al cargar datos) -->
+    <main id="dashboardView" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 fade-in">
+        
+        <!-- Panel de Filtros -->
+        <section class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div class="flex items-center space-x-2">
+                    <i data-lucide="sliders-horizontal" class="text-brand-600 w-5 h-5"></i>
+                    <h3 class="font-bold text-slate-900">Filtros Dinámicos</h3>
+                </div>
+                <button onclick="clearFilters()" class="text-xs font-semibold text-brand-600 hover:text-brand-800">
+                    Limpiar Filtros
+                </button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+                <!-- Filtro de País -->
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">País</label>
+                    <select id="filterPais" onchange="applyFilters()" class="w-full rounded-lg border border-slate-200 px-3 py-2 bg-slate-50 focus:bg-white text-sm focus:ring-2 focus:ring-brand-500 transition-all"></select>
+                </div>
+                <!-- Filtro de Mes -->
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Mes de Carga</label>
+                    <select id="filterMes" onchange="applyFilters()" class="w-full rounded-lg border border-slate-200 px-3 py-2 bg-slate-50 focus:bg-white text-sm focus:ring-2 focus:ring-brand-500 transition-all"></select>
+                </div>
+                <!-- Filtro de Comercial -->
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Comercial Asignado</label>
+                    <select id="filterComercial" onchange="applyFilters()" class="w-full rounded-lg border border-slate-200 px-3 py-2 bg-slate-50 focus:bg-white text-sm focus:ring-2 focus:ring-brand-500 transition-all"></select>
+                </div>
+                <!-- Filtro de Etapa -->
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Etapa Comercial</label>
+                    <select id="filterEtapa" onchange="applyFilters()" class="w-full rounded-lg border border-slate-200 px-3 py-2 bg-slate-50 focus:bg-white text-sm focus:ring-2 focus:ring-brand-500 transition-all"></select>
+                </div>
+            </div>
+        </section>
+
+        <!-- Tarjetas de Métricas de Alto Nivel -->
+        <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            <!-- Métrica 1: Enviados -->
+            <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
+                <div>
+                    <p class="text-sm font-medium text-slate-500">Contactos Enviados</p>
+                    <h4 id="metricEnviados" class="text-3xl font-extrabold text-slate-900 mt-1">0</h4>
+                    <p class="text-xs text-slate-400 mt-1">Total registrados</p>
+                </div>
+                <div class="bg-blue-50 text-blue-600 p-3 rounded-lg">
+                    <i data-lucide="send" class="w-6 h-6"></i>
+                </div>
+            </div>
+            <!-- Métrica 2: Aceptados -->
+            <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
+                <div>
+                    <p class="text-sm font-medium text-slate-500">Aceptados</p>
+                    <h4 id="metricAceptados" class="text-3xl font-extrabold text-slate-900 mt-1">0</h4>
+                    <span id="rateAceptacion" class="inline-flex items-center text-xs font-semibold text-green-600 mt-1">0% ratio</span>
+                </div>
+                <div class="bg-indigo-50 text-indigo-600 p-3 rounded-lg">
+                    <i data-lucide="check-circle-2" class="w-6 h-6"></i>
+                </div>
+            </div>
+            <!-- Métrica 3: Interesados -->
+            <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
+                <div>
+                    <p class="text-sm font-medium text-slate-500">Interesados</p>
+                    <h4 id="metricInteresados" class="text-3xl font-extrabold text-slate-900 mt-1">0</h4>
+                    <span id="rateInteres" class="inline-flex items-center text-xs font-semibold text-indigo-600 mt-1">0% del total</span>
+                </div>
+                <div class="bg-amber-50 text-amber-600 p-3 rounded-lg">
+                    <i data-lucide="sparkles" class="w-6 h-6"></i>
+                </div>
+            </div>
+            <!-- Métrica 4: Reuniones -->
+            <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
+                <div>
+                    <p class="text-sm font-medium text-slate-500">Reuniones Confirmadas</p>
+                    <h4 id="metricReuniones" class="text-3xl font-extrabold text-slate-900 mt-1">0</h4>
+                    <span id="rateReunion" class="inline-flex items-center text-xs font-semibold text-brand-600 mt-1">0% de éxito</span>
+                </div>
+                <div class="bg-brand-50 text-brand-600 p-3 rounded-lg">
+                    <i data-lucide="calendar" class="w-6 h-6"></i>
+                </div>
+            </div>
+        </section>
+
+        <!-- Gráficos de Datos -->
+        <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- Embudo de Conversión Comercial -->
+            <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm lg:col-span-1 flex flex-col">
+                <div class="flex items-center justify-between mb-4 border-b border-slate-100 pb-2">
+                    <h4 class="font-bold text-slate-900 flex items-center gap-2">
+                        <i data-lucide="filter" class="w-5 h-5 text-brand-600"></i>
+                        Embudo MTI
+                    </h4>
+                    <span class="text-xs text-slate-400">Conversión de etapas</span>
+                </div>
+                <div class="relative flex-1 min-h-[300px] flex items-center justify-center">
+                    <canvas id="funnelChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Gráfico de Países y Desempeño Comercial -->
+            <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm lg:col-span-2 flex flex-col">
+                <div class="flex items-center justify-between mb-4 border-b border-slate-100 pb-2">
+                    <h4 class="font-bold text-slate-900 flex items-center gap-2">
+                        <i data-lucide="globe-2" class="w-5 h-5 text-brand-600"></i>
+                        Efectividad por Comercial y País
+                    </h4>
+                    <span class="text-xs text-slate-400">Contactos Vs Reuniones</span>
+                </div>
+                <div class="relative flex-1 min-h-[300px]">
+                    <canvas id="comparisonChart"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- Tabla de Datos Detallada -->
+        <section class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+            <div class="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div>
+                    <h4 class="font-bold text-slate-900 flex items-center gap-2">
+                        <i data-lucide="users" class="w-5 h-5 text-brand-600"></i>
+                        Detalle de Contactos
+                    </h4>
+                    <p class="text-xs text-slate-500 mt-1">Explora o busca prospectos en la base de datos cargada</p>
+                </div>
+                <div class="relative max-w-sm w-full">
+                    <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                        <i data-lucide="search" class="w-4 h-4"></i>
+                    </span>
+                    <input type="text" id="searchInput" oninput="handleSearch()" placeholder="Buscar por Nombre, Empresa, Correo..." class="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition-all">
+                </div>
+            </div>
+
+            <!-- Tabla de datos responsive -->
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wider">
+                            <th class="px-6 py-3">Nombre / Cargo</th>
+                            <th class="px-6 py-3">Empresa / Industria</th>
+                            <th class="px-6 py-3">País</th>
+                            <th class="px-6 py-3">Contacto</th>
+                            <th class="px-6 py-3">Estado Comercial</th>
+                            <th class="px-6 py-3">Comercial</th>
+                        </tr>
+                    </thead>
+                    <tbody id="leadsTableBody" class="divide-y divide-slate-100 text-sm text-slate-700">
+                        <!-- Se llena dinámicamente -->
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Paginación -->
+            <div class="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
+                <span id="tableInfo" class="text-xs text-slate-500">Mostrando 0 a 0 de 0 prospectos</span>
+                <div class="flex items-center space-x-2">
+                    <button onclick="prevPage()" id="btnPrevPage" class="p-1.5 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed">
+                        <i data-lucide="chevron-left" class="w-4 h-4"></i>
+                    </button>
+                    <span id="currentPageSpan" class="text-xs font-semibold text-slate-700">Pág. 1</span>
+                    <button onclick="nextPage()" id="btnNextPage" class="p-1.5 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed">
+                        <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white border-t border-slate-200 py-4 mt-auto">
+        <div class="max-w-7xl mx-auto px-4 text-center text-xs text-slate-400">
+            &copy; 2026 Multiplica MTI Dashboard. Desarrollado con tecnología web moderna.
+        </div>
+    </footer>
+
+    <!-- Lógica JavaScript Principal del Dashboard -->
+    <script>
+        // Variables globales del estado
+        let rawData = [];
+        let filteredData = [];
+        let currentPage = 1;
+        const itemsPerPage = 10;
+        let queryFilter = '';
+        
+        // El nombre exacto de tu archivo CSV en la raíz o subdirectorio
+        const defaultCsvFilename = "Multiplica - MTI_ Reporte de KPI's - BBDD CONTACTOS.csv";
+
+        // Referencias de gráficos ChartJS
+        let funnelChartObj = null;
+        let comparisonChartObj = null;
+
+        // Inicializar iconos y arrancar la carga automática del CSV
+        window.addEventListener('DOMContentLoaded', () => {
+            lucide.createIcons();
+            tryAutoFetch();
+        });
+
+        // Intentar autodetectar el CSV en el directorio del hosting
+        function tryAutoFetch() {
+            updateStatus('Buscando base de datos...', 'Cargando de forma automática el archivo de contactos...', 'blue');
+            
+            fetch(defaultCsvFilename)
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error(`Código de estado HTTP: ${response.status}`);
+                    }
+                    return response.text();
+                })
+                .then(text => {
+                    processCSVData(text);
+                    document.getElementById('autoSourceBadge').classList.remove('hidden');
+                })
+                .catch(err => {
+                    console.warn("La carga automática del archivo predeterminado falló:", err);
+                    showFallbackUploader(err.message);
+                });
+        }
+
+        // Mostrar zona de Drag and Drop en caso de fallo
+        function showFallbackUploader(errMsg) {
+            document.getElementById('statusIcon').className = "bg-amber-50 text-amber-600 p-4 rounded-full mb-6";
+            document.getElementById('statusIcon').innerHTML = '<i data-lucide="alert-circle" class="w-12 h-12"></i>';
+            document.getElementById('statusTitle').innerText = "Archivo local no enlazado";
+            document.getElementById('statusDesc').innerHTML = `No logramos abrir automáticamente el archivo <code>"${defaultCsvFilename}"</code> en tu servidor.<br><span class="text-xs text-red-500 mt-2 block">Detalle técnico: ${errMsg}</span>`;
+            document.getElementById('statusSpinner').classList.add('hidden');
+            document.getElementById('fallbackUploader').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        // Carga manual del archivo CSV (Drag & Drop o input file)
+        function handleManualFile(files) {
+            if (files.length === 0) return;
+            const file = files[0];
+            
+            updateStatus('Procesando archivo subido...', file.name, 'indigo');
+            
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                processCSVData(e.target.result);
+                document.getElementById('dataSourceBadge').classList.remove('hidden');
+            };
+            reader.readAsText(file);
+        }
+
+        function updateStatus(title, desc, color) {
+            document.getElementById('statusTitle').innerText = title;
+            document.getElementById('statusDesc').innerHTML = desc;
+            document.getElementById('statusSpinner').classList.remove('hidden');
+            document.getElementById('fallbackUploader').classList.add('hidden');
+        }
+
+        // Procesar texto crudo del CSV usando PapaParse
+        function processCSVData(csvContent) {
+            Papa.parse(csvContent, {
+                header: true,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    if (results.data && results.data.length > 0) {
+                        // Filtrar filas completamente vacías
+                        rawData = results.data.filter(row => row.Nombre || row.Empresa || row.Correo);
+                        filteredData = [...rawData];
+                        
+                        // Inicializar el Dashboard
+                        buildFilterOptions();
+                        updateDashboardView();
+                        
+                        // Cambiar pantallas
+                        document.getElementById('loaderView').classList.add('hidden');
+                        document.getElementById('dashboardView').classList.remove('hidden');
+                    } else {
+                        showFallbackUploader("El archivo CSV leído está vacío o mal formateado.");
+                    }
+                },
+                error: function(err) {
+                    showFallbackUploader(`Error de parseo de CSV: ${err.message}`);
+                }
+            });
+        }
+
+        // Poblar las opciones únicas en los menús de filtros
+        function buildFilterOptions() {
+            const paises = new Set();
+            const meses = new Set();
+            const comerciales = new Set();
+            const etapas = new Set();
+
+            rawData.forEach(row => {
+                if (row['País']) paises.add(row['País'].trim());
+                if (row['Mes de Carga']) meses.add(row['Mes de Carga'].trim());
+                if (row['Comercial asignado']) comerciales.add(row['Comercial asignado'].trim());
+                if (row['Etapa MTI']) etapas.add(row['Etapa MTI'].trim());
+            });
+
+            populateSelect('filterPais', Array.from(paises).sort(), 'Todos los Países');
+            populateSelect('filterMes', Array.from(meses).sort(), 'Todos los Meses');
+            populateSelect('filterComercial', Array.from(comerciales).sort(), 'Todos los Comerciales');
+            populateSelect('filterEtapa', Array.from(etapas).sort(), 'Todas las Etapas');
+        }
+
+        function populateSelect(elementId, list, defaultLabel) {
+            const select = document.getElementById(elementId);
+            select.innerHTML = `<option value="">${defaultLabel}</option>`;
+            list.forEach(val => {
+                if (val) {
+                    select.innerHTML += `<option value="${val}">${val}</option>`;
+                }
+            });
+        }
+
+        // Aplicar filtros en tiempo real
+        function applyFilters() {
+            const paisVal = document.getElementById('filterPais').value;
+            const mesVal = document.getElementById('filterMes').value;
+            const comercialVal = document.getElementById('filterComercial').value;
+            const etapaVal = document.getElementById('filterEtapa').value;
+
+            filteredData = rawData.filter(row => {
+                let match = true;
+                if (paisVal && row['País'] !== paisVal) match = false;
+                if (mesVal && row['Mes de Carga'] !== mesVal) match = false;
+                if (comercialVal && row['Comercial asignado'] !== comercialVal) match = false;
+                if (etapaVal && row['Etapa MTI'] !== etapaVal) match = false;
+                
+                // Filtro por campo búsqueda libre
+                if (queryFilter) {
+                    const searchLower = queryFilter.toLowerCase();
+                    const textContent = `${row.Nombre} ${row.Empresa} ${row.Correo} ${row.Cargo} ${row.Industria}`.toLowerCase();
+                    if (!textContent.includes(searchLower)) match = false;
+                }
+                return match;
+            });
+
+            currentPage = 1;
+            updateDashboardView();
+        }
+
+        // Limpiar todos los filtros seleccionados
+        function clearFilters() {
+            document.getElementById('filterPais').value = '';
+            document.getElementById('filterMes').value = '';
+            document.getElementById('filterComercial').value = '';
+            document.getElementById('filterEtapa').value = '';
+            document.getElementById('searchInput').value = '';
+            queryFilter = '';
+            applyFilters();
+        }
+
+        // Procesar búsqueda del buscador libre
+        function handleSearch() {
+            queryFilter = document.getElementById('searchInput').value;
+            applyFilters();
+        }
+
+        // Actualizar métricas, gráficos y tablas del dashboard
+        function updateDashboardView() {
+            renderMetrics();
+            renderCharts();
+            renderTable();
+        }
+
+        // Renderizado de las métricas principales superiores
+        function renderMetrics() {
+            const total = filteredData.length;
+            
+            // Contar Aceptados (fecha o flag con valor)
+            const aceptados = filteredData.filter(row => row['FECHA DE ACEPTACIÓN'] && row['FECHA DE ACEPTACIÓN'].trim() !== '').length;
+            
+            // Contar Interesados (fecha o flag con valor)
+            const interesados = filteredData.filter(row => row['FECHA DE INTERESADO'] && row['FECHA DE INTERESADO'].trim() !== '').length;
+            
+            // Contar Reuniones confirmadas/ejecutadas
+            const reuniones = filteredData.filter(row => 
+                (row['FECHA DE CONFIRMACION DE REUNION'] && row['FECHA DE CONFIRMACION DE REUNION'].trim() !== '') || 
+                (row['Fecha de ejecucion de la reunion'] && row['Fecha de ejecucion de la reunion'].trim() !== '')
+            ).length;
+
+            document.getElementById('metricEnviados').innerText = total.toLocaleString();
+            document.getElementById('metricAceptados').innerText = aceptados.toLocaleString();
+            document.getElementById('metricInteresados').innerText = interesados.toLocaleString();
+            document.getElementById('metricReuniones').innerText = reuniones.toLocaleString();
+
+            // Ratios de conversión
+            const rateAceptados = total > 0 ? ((aceptados / total) * 100).toFixed(1) : 0;
+            const rateInteresados = total > 0 ? ((interesados / total) * 100).toFixed(1) : 0;
+            const rateReuniones = interesados > 0 ? ((reuniones / interesados) * 100).toFixed(1) : 0;
+
+            document.getElementById('rateAceptacion').innerText = `${rateAceptados}% del total`;
+            document.getElementById('rateInteres').innerText = `${rateInteresados}% del total`;
+            document.getElementById('rateReunion').innerText = `${rateReuniones}% de interés`;
+        }
+
+        // Renderizado de Gráficos (ChartJS)
+        function renderCharts() {
+            // Destruir gráficos anteriores para evitar superposiciones
+            if (funnelChartObj) funnelChartObj.destroy();
+            if (comparisonChartObj) comparisonChartObj.destroy();
+
+            // 1. Datos del Embudo
+            const enviadas = filteredData.length;
+            const aceptadas = filteredData.filter(row => row['FECHA DE ACEPTACIÓN'] && row['FECHA DE ACEPTACIÓN'].trim() !== '').length;
+            const interesadas = filteredData.filter(row => row['FECHA DE INTERESADO'] && row['FECHA DE INTERESADO'].trim() !== '').length;
+            const reuniones = filteredData.filter(row => 
+                (row['FECHA DE CONFIRMACION DE REUNION'] && row['FECHA DE CONFIRMACION DE REUNION'].trim() !== '') ||
+                (row['Fecha de ejecucion de la reunion'] && row['Fecha de ejecucion de la reunion'].trim() !== '')
+            ).length;
+
+            const funnelCtx = document.getElementById('funnelChart').getContext('2d');
+            funnelChartObj = new Chart(funnelCtx, {
+                type: 'bar',
+                data: {
+                    labels: ['Enviados', 'Aceptados', 'Interesados', 'Reuniones'],
+                    datasets: [{
+                        label: 'Conversión',
+                        data: [enviadas, aceptadas, interesadas, reuniones],
+                        backgroundColor: [
+                            'rgba(14, 165, 233, 0.85)', // Sky 500
+                            'rgba(99, 102, 241, 0.85)',  // Indigo 500
+                            'rgba(245, 158, 11, 0.85)',  // Amber 500
+                            'rgba(16, 185, 129, 0.85)'   // Emerald 500
+                        ],
+                        borderColor: [
+                            '#0284c7', '#4f46e5', '#d97706', '#059669'
+                        ],
+                        borderWidth: 1.5,
+                        borderRadius: 6
+                    }]
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false }
+                    },
+                    scales: {
+                        x: { beginAtZero: true, grid: { color: '#f1f5f9' } },
+                        y: { grid: { display: false } }
+                    }
+                }
+            });
+
+            // 2. Gráfico Comparativo de Países (Top 5)
+            const paisData = {};
+            filteredData.forEach(row => {
+                const pais = row['País'] || 'No Definido';
+                if (!paisData[pais]) {
+                    paisData[pais] = { total: 0, reuniones: 0 };
+                }
+                paisData[pais].total += 1;
+                
+                const tieneReunion = (row['FECHA DE CONFIRMACION DE REUNION'] && row['FECHA DE CONFIRMACION DE REUNION'].trim() !== '') || 
+                                     (row['Fecha de ejecucion de la reunion'] && row['Fecha de ejecucion de la reunion'].trim() !== '');
+                if (tieneReunion) {
+                    paisData[pais].reuniones += 1;
+                }
+            });
+
+            // Clasificar y obtener los 5 países principales
+            const sortedPaises = Object.keys(paisData)
+                .sort((a, b) => paisData[b].total - paisData[a].total)
+                .slice(0, 5);
+
+            const comparisonCtx = document.getElementById('comparisonChart').getContext('2d');
+            comparisonChartObj = new Chart(comparisonCtx, {
+                type: 'bar',
+                data: {
+                    labels: sortedPaises,
+                    datasets: [
+                        {
+                            label: 'Prospectos Enviados',
+                            data: sortedPaises.map(p => paisData[p].total),
+                            backgroundColor: 'rgba(14, 165, 233, 0.3)',
+                            borderColor: 'rgba(14, 165, 233, 1)',
+                            borderWidth: 1.5,
+                            borderRadius: 4
+                        },
+                        {
+                            label: 'Reuniones Confirmadas',
+                            data: sortedPaises.map(p => paisData[p].reuniones),
+                            backgroundColor: 'rgba(16, 185, 129, 0.85)',
+                            borderColor: 'rgba(16, 185, 129, 1)',
+                            borderWidth: 1.5,
+                            borderRadius: 4
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'top', labels: { boxWidth: 12 } }
+                    },
+                    scales: {
+                        y: { beginAtZero: true, grid: { color: '#f1f5f9' } },
+                        x: { grid: { display: false } }
+                    }
+                }
+            });
+        }
+
+        // Renderizado de tabla paginada de contactos
+        function renderTable() {
+            const tbody = document.getElementById('leadsTableBody');
+            tbody.innerHTML = '';
+
+            const start = (currentPage - 1) * itemsPerPage;
+            const end = start + itemsPerPage;
+            const pageData = filteredData.slice(start, end);
+
+            if (pageData.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="6" class="px-6 py-10 text-center text-slate-400">
+                            <i data-lucide="users-round" class="w-10 h-10 mx-auto mb-2 opacity-50"></i>
+                            No se encontraron contactos que coincidan con los filtros.
+                        </td>
+                    </tr>
+                `;
+                document.getElementById('tableInfo').innerText = "Mostrando 0 de 0 prospectos";
+                document.getElementById('btnPrevPage').disabled = true;
+                document.getElementById('btnNextPage').disabled = true;
+                lucide.createIcons();
+                return;
+            }
+
+            pageData.forEach(row => {
+                const name = row.Nombre || 'Sin nombre';
+                const cargo = row.Cargo || 'No especificado';
+                const empresa = row.Empresa || 'No especificada';
+                const industria = row.Industria || '';
+                const pais = row['País'] || 'N/A';
+                const email = row.Correo || 'Sin correo';
+                const linkedin = row.LinkedIn || '';
+                const comercial = row['Comercial asignado'] || 'Sin asignar';
+                const etapa = row['Etapa MTI'] || 'Prospecto';
+
+                // Clase para badge de la etapa
+                let badgeClass = 'bg-slate-100 text-slate-800';
+                if (etapa.toLowerCase().includes('reunion') || etapa.toLowerCase().includes('interes')) {
+                    badgeClass = 'bg-amber-100 text-amber-800';
+                } else if (etapa.toLowerCase().includes('env') || etapa.toLowerCase().includes('mti')) {
+                    badgeClass = 'bg-blue-100 text-blue-800';
+                }
+
+                tbody.innerHTML += `
+                    <tr class="hover:bg-slate-50 transition-colors">
+                        <td class="px-6 py-4">
+                            <div class="font-semibold text-slate-900">${name}</div>
+                            <div class="text-xs text-slate-500">${cargo}</div>
+                        </td>
+                        <td class="px-6 py-4">
+                            <div class="text-slate-800 font-medium">${empresa}</div>
+                            <div class="text-xs text-slate-400">${industria}</div>
+                        </td>
+                        <td class="px-6 py-4 text-slate-600 font-medium">${pais}</td>
+                        <td class="px-6 py-4">
+                            <div class="text-xs text-slate-600">${email}</div>
+                            ${linkedin ? `<a href="${linkedin}" target="_blank" class="text-blue-500 hover:underline text-xs flex items-center gap-0.5 mt-0.5">
+                                <i data-lucide="linkedin" class="w-3 h-3"></i> LinkedIn
+                            </a>` : ''}
+                        </td>
+                        <td class="px-6 py-4">
+                            <span class="inline-flex px-2 py-1 text-xs font-semibold rounded-full ${badgeClass}">
+                                ${etapa}
+                            </span>
+                        </td>
+                        <td class="px-6 py-4 text-slate-500 text-xs font-medium">${comercial}</td>
+                    </tr>
+                `;
+            });
+
+            // Actualizar estado de los botones de paginación
+            document.getElementById('tableInfo').innerText = `Mostrando ${start + 1} a ${Math.min(end, filteredData.length)} de ${filteredData.length} prospectos`;
+            document.getElementById('currentPageSpan').innerText = `Pág. ${currentPage}`;
+            document.getElementById('btnPrevPage').disabled = currentPage === 1;
+            document.getElementById('btnNextPage').disabled = end >= filteredData.length;
+
+            lucide.createIcons();
+        }
+
+        // Paginación de tabla
+        function prevPage() {
+            if (currentPage > 1) {
+                currentPage--;
+                renderTable();
+            }
+        }
+
+        function nextPage() {
+            if ((currentPage * itemsPerPage) < filteredData.length) {
+                currentPage++;
+                renderTable();
+            }
+        }
+
+        // Reiniciar y volver a intentar carga automática
+        function triggerReset() {
+            location.reload();
+        }
+    </script>
+</body>
+</html>
